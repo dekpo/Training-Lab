@@ -1,0 +1,11 @@
+{
+  "name": "codeforge-runner", "private": true, "type": "module",
+  "dependencies": {
+    "typescript": "6.0.3", "vitest": "5.1.2", "vite": "^8", "jsdom": "31.3.0",
+    "eslint": "~10.4", "typescript-eslint": "8.79.0", "eslint-plugin-security": "4.2.1", "globals": "17.15.1",
+    "react": "19.3.1", "react-dom": "19.3.1", "@testing-library/react": "16.3.3", "@testing-library/dom": "10.4.1",
+    "@types/react": "19.3.4", "@types/react-dom": "19.3.0", "@types/node": "22.20.8",
+    "@angular/core": "22.3.4", "@angular/common": "22.3.4", "@angular/compiler": "22.3.4",
+    "@angular/forms": "22.3.4", "@angular/platform-browser": "22.3.4", "rxjs": "7.8.2", "tslib": "2.9.1"
+  }
+}

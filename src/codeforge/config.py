@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+
+from .stacks import STACKS
+
+
+class ModelConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    temperature: float = Field(0.7, ge=0, le=2)
+    num_ctx: int = 32768
+    num_predict: int = 16000
+
+
+class CampaignConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(pattern=r"^[\w.-]+$")
+    count: int = Field(200, ge=1)
+    batch_size: int = Field(8, ge=1)
+    workers: int = Field(3, ge=1, le=16)
+    seed: int = 0
+    stacks: list[str] = Field(default_factory=lambda: list(STACKS))
+    difficulties: list[str] = Field(default_factory=lambda: ["easy", "medium", "hard", "expert"])
+    skills: list[str] = Field(default_factory=list)
+    generators: list[ModelConfig] = Field(min_length=1)   # rotated across scenarios
+    reviewer: ModelConfig | None = None                   # writes the independent tests
+    embedding_model: str = ""
+    max_attempts: int = Field(2, ge=1)                    # fresh generations per blueprint
+    max_repairs: int = Field(3, ge=0)                     # targeted repairs from validation feedback
+    repair_temperature: float = Field(0.2, ge=0, le=2)
+    ollama_url: str = "http://127.0.0.1:11434"
+    home: str = "data"
+
+    def model_post_init(self, _context) -> None:
+        if unknown := set(self.stacks) - set(STACKS):
+            raise ValueError(f"unknown stacks: {sorted(unknown)}")
+
+
+def load(path: str | Path) -> CampaignConfig:
+    return CampaignConfig.model_validate(yaml.safe_load(Path(path).read_text()))
