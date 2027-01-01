@@ -4,14 +4,14 @@ from __future__ import annotations
 import posixpath
 import re
 
-from . import contract
+from . import contract, familychecks
 from .mutate import mutants
 from .safety import screen
 from .sandbox import DockerSandbox, SandboxUnavailable
 from .schema import CheckResult, Scenario, SourceFile, Status, Validation
 from .stacks import STACKS, Stack
 
-VALIDATOR_VERSION = "2"  # 2: bench_contract
+VALIDATOR_VERSION = "3"  # 2: bench_contract; 3: the families of the code range
 MIN_TESTS, MIN_MUTANTS, MIN_KILL_RATIO = 3, 3, 0.6
 
 # Generated files must not reconfigure the runner or the checkers.
@@ -90,10 +90,18 @@ class Validator:
         """Mechanical cleanup applied before any gate: stray files, unused Python imports."""
         normalise(sc)
         stack = STACKS[sc.blueprint.stack]
-        everything = [*sc.project_files, *sc.solution_files, *sc.test_files]
-        if stack.language != "python" or not self.sandbox.available(stack.image):
+        if (stack.language != "python" and not familychecks.is_played(sc)) or not self.sandbox.available(stack.image):
             return
-        for group in (sc.solution_files, sc.test_files):
+        groups = [sc.solution_files, sc.test_files]
+        if familychecks.is_played(sc):  # its reference is what the edits and the command give, to the letter
+            played = familychecks.play(sc, stack, self.sandbox)
+            if not played.faults:
+                sc.solution_files = [SourceFile(path=p, content=c) for p, c in familychecks.played_solution(sc, played).items()]
+            groups = [sc.test_files]
+        if stack.language != "python":
+            return
+        everything = [*sc.project_files, *sc.solution_files, *sc.test_files]
+        for group in groups:
             python = [f for f in group if f.path.endswith(".py") and not f.path.endswith("__init__.py")]
             if not python:
                 continue
@@ -127,7 +135,7 @@ class Validator:
         problems = layout_problems(sc, stack)
         if not add("layout", not problems, "; ".join(problems)):
             return finish()
-        faults = contract.static_faults(sc, stack) if stack.bench else []
+        faults = contract.static_faults(sc, stack) + familychecks.static_faults(sc) if stack.bench else []
         if stack.image is None:
             add("execution", None, "this kind of answer cannot be executed")
             return finish()
@@ -149,7 +157,15 @@ class Validator:
 
     def _execute(self, sc, stack, independent_tests, add, faults) -> None:
         project, solution, tests = map(files_dict, (sc.project_files, sc.solution_files, sc.test_files))
-        solved = {**project, **solution}
+        solved = contract.finished(sc)
+        played = None
+        if familychecks.is_played(sc):
+            played = familychecks.play(sc, stack, self.sandbox)
+            if not played.faults and familychecks.played_solution(sc, played) != solution:
+                played.faults.append("the reference is not what the edits and the command give: the command must give the same files each time")
+            if played.faults:
+                faults += played.faults
+                return  # there is no reference to test
         code = {p: c for p, c in solution.items() if p.endswith(stack.solution_suffixes)}
         source = [p for p in code if p.endswith((".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".php", ".sql", ".sh"))]
         checkable = source + [p for p in tests if p.endswith((".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".php"))]
@@ -186,24 +202,34 @@ class Validator:
             faults += contract.run_faults(sc, before, runs[0])
             own_faults, stable = contract.own_tests(sc, stack, self.sandbox)
             faults += own_faults
+            faults += familychecks.run_faults(sc, stack, self.sandbox, stable)
             sc.provenance["bench"] = {"stable": stable, "wrong": []}
             # No hidden test can notice a bug put in the project's own tests.
             code = {p: c for p, c in code.items() if not re.search(stack.own_tests, p)}
 
         killed, survived = 0, []
-        changed = _changed(code, project)
-        for label, mutated in mutants(changed, stack.comment, limit=16):
-            with self.sandbox.session(stack, {**solved, **mutated, **tests}) as box:
-                if box.run(stack.syntax, sol=source, everything=checkable).exit_code != 0:
+        faulty = [(label, {**solved, **mutated}) for label, mutated in mutants(_changed(code, project), stack.comment, limit=16)]
+        needed, enough = [], 8
+        if sc.blueprint.code_family:  # a rename or a very small task has few places for a bug: a work half done is one too
+            needed, enough = familychecks.half_done(sc, stack, played), 12
+            faulty = [*needed, *familychecks.undone(sc, stack), *faulty]
+        for i, (label, work) in enumerate(faulty):
+            present = lambda paths: [p for p in paths if p in work or p in tests]
+            with self.sandbox.session(stack, {**work, **tests}) as box:
+                if box.run(stack.syntax, sol=present(source), everything=present(checkable)).exit_code != 0:
                     continue  # broken mutant, says nothing about the tests
                 result = box.test()
             if result.green:
                 survived.append(label)
+                if i < len(needed):
+                    faults.append(f"the hidden tests pass on an unfinished work: {label}")
             else:
                 killed += 1
                 if stack.bench and (broken := contract.broken_by(sc, result)):
-                    wrong.setdefault(broken, {"label": label, "breaks": broken, "files": mutated})
-            if killed + len(survived) >= 8:
+                    wrong.setdefault(broken, {"label": label, "breaks": broken,
+                                              "files": {p: c for p, c in work.items() if project.get(p) != c},
+                                              "remove": sorted(set(project) - set(work))})
+            if killed + len(survived) >= enough:
                 break
         if stack.bench:
             sc.provenance["bench"]["wrong"] = [wrong[k] for k in sorted(wrong, key=lambda k: int(k[1:]))][:10]
