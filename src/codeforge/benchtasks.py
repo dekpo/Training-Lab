@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .contract import changed_files, hidden_name, static_faults
 from .exams import exam_faults
+from .familychecks import static_faults as family_faults
 from .registry import Registry
 from .schema import Scenario
 from .stacks import STACKS
@@ -44,23 +45,25 @@ def task_files(sc: Scenario, number: int, name: str) -> dict[str, str]:
     """Every file of the task's folder, by its path from that folder."""
     stack, measured = STACKS[sc.blueprint.stack], sc.provenance["bench"]
     changed = {f.path: f.content for f in changed_files(sc)}
+    touched = sorted({*changed, *sc.removed_files})
     spec: dict = {
         "format": FORMAT, "number": number, "name": name, "language": stack.language, "request": sc.request,
         "hidden": {"runner": stack.bench, "entries": sorted(hidden_name(f.path) for f in sc.test_files)},
         "requirements": [
-            {"id": f"R{i}", "label": r.label, "tests": r.tests, **({"guard": True} if r.guard else {"attempted": sorted(changed)})}
+            {"id": f"R{i}", "label": r.label, "tests": r.tests, **({"guard": True} if r.guard else {"attempted": touched})}
             for i, r in enumerate(sc.requirements, 1)],
     }
     if measured["stable"]:
         spec["stable"] = measured["stable"]
-    spec["right"] = {"remove": []}
+    spec["right"] = {"remove": sorted(sc.removed_files)}
     files = {f"project/{f.path}": f.content for f in sc.project_files}
     files |= {f"hidden/{hidden_name(f.path)}": f.content for f in sc.test_files}
     files |= {f"right/{path}": content for path, content in changed.items()}
     for wrong in measured["wrong"]:
         folder = f"wrong/breaks-{wrong['breaks'].lower()}"
-        spec.setdefault("wrong", []).append({"label": wrong["label"], "dir": folder, "breaks": wrong["breaks"], "remove": []})
-        files |= {f"{folder}/{path}": content for path, content in {**changed, **wrong["files"]}.items()}
+        spec.setdefault("wrong", []).append({"label": wrong["label"], "dir": folder, "breaks": wrong["breaks"],
+                                             "remove": wrong["remove"]})
+        files |= {f"{folder}/{path}": content for path, content in wrong["files"].items()}
     return {"task.json": json.dumps(spec, indent=2, ensure_ascii=False) + "\n", **files}
 
 
@@ -94,7 +97,7 @@ def export(registry: Registry, version: str, out: str | Path) -> dict:
     for sc, split in registry.query(stacks=[name for name, stack in STACKS.items() if stack.bench]):
         entry = entries.get(sc.id)
         name = entry["name"] if entry else task_name(sc.title, {e["name"] for e in index["tasks"]})
-        faults = exam_faults(sc, name) + static_faults(sc, STACKS[sc.blueprint.stack])
+        faults = exam_faults(sc, name) + static_faults(sc, STACKS[sc.blueprint.stack]) + family_faults(sc)
         if "bench" not in sc.provenance:
             faults.append("its bench contract was never measured: validate it again")
         if split not in ("train", "validation", "test"):
@@ -104,7 +107,7 @@ def export(registry: Registry, version: str, out: str | Path) -> dict:
             continue
         if entry is None:
             entry = {"scenario": sc.id, "number": max((e["number"] for e in index["tasks"]), default=FIRST_NUMBER - 1) + 1,
-                     "name": name, "version": version, "family": sc.blueprint.family,
+                     "name": name, "version": version, "family": sc.blueprint.code_family or sc.blueprint.family,
                      "kind": "mission" if len(sc.requirements) >= MISSION_FROM else "single", "held_out": split != "train",
                      "drafter": sc.provenance.get("generator", ""), "reviewer": sc.provenance.get("reviewer", "")}
             index["tasks"].append(entry)

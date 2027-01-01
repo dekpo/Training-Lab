@@ -7,7 +7,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-SCHEMA_VERSION = 2  # 2: `request` and `requirements`, for the stacks the extension's bench runs
+SCHEMA_VERSION = 3
+# 2: `request` and `requirements`, for the stacks the extension's bench runs
+# 3: what a family of the code range needs: `removed_files`, `renames`, `command`, `first_edits`, `last_edits`
 
 
 class Status(str, Enum):
@@ -48,6 +50,18 @@ class Requirement(BaseModel):
     guard: bool = Field(False, description="True when it already holds in the project as given and must stay so")
 
 
+class Rename(BaseModel):
+    old: str = Field(min_length=3, description="The old name, exactly as the code and the documents write it")
+    new: str = Field(min_length=3, description="The name that replaces it")
+
+
+class TextEdit(BaseModel):
+    """One edit, as the panel makes it."""
+    path: str
+    old_text: str = Field(description="Copied exactly from the file as it is at that moment, and found there only once")
+    new_text: str
+
+
 class Draft(BaseModel):
     """Exactly what a generator model must return."""
     title: str = Field(min_length=5)
@@ -66,6 +80,11 @@ class Draft(BaseModel):
     agent_steps: list[AgentStep] = Field(default_factory=list)
     request: str = Field("", description="The user's own words: sentences that ask for every requirement, never a list of ids")
     requirements: list[Requirement] = Field(default_factory=list)
+    removed_files: list[str] = Field(default_factory=list, description="Files of project_files that the finished work no longer has")
+    renames: list[Rename] = Field(default_factory=list)
+    command: str = Field("", description="The project's own command, as typed from its root")
+    first_edits: list[TextEdit] = Field(default_factory=list, description="The edits made before `command` runs")
+    last_edits: list[TextEdit] = Field(default_factory=list, description="The edits made after `command` has rewritten the file")
 
 
 class CheckResult(BaseModel):
@@ -89,10 +108,16 @@ class Blueprint(BaseModel):
     task_type: str
     domain: str
     difficulty: Literal["easy", "medium", "hard", "expert"]
+    # The code range only (families.py); empty for every other campaign.
+    code_family: str = ""
+    kind: Literal["", "mission", "single"] = ""
+    held_out: bool | None = None
 
     @property
     def family(self) -> str:
         """Samples of one family always land in the same split."""
+        if self.code_family:
+            return f"subject|{self.domain}"  # whatever the code family: a subject has one side of the held-out line
         return f"{self.skill}|{self.domain}"  # stack-independent: no translated twins across splits
 
 

@@ -41,6 +41,12 @@ def hidden_name(path: str) -> str:
     return path.removeprefix("hidden/")
 
 
+def finished(sc: Scenario) -> dict[str, str]:
+    """The project once the reference's work is done."""
+    gone = set(sc.removed_files)
+    return {**{f.path: f.content for f in sc.project_files if f.path not in gone}, **{f.path: f.content for f in sc.solution_files}}
+
+
 def changed_files(sc: Scenario) -> list[SourceFile]:
     """The files the reference really changes: what goes in right/, and what `attempted` names."""
     given = {f.path: f.content for f in sc.project_files}
@@ -88,6 +94,9 @@ def _file_faults(sc: Scenario) -> list[str]:
                 faults.append(f"{f.path} is larger than {MAX_FILE_BYTES} bytes")
     if not sc.project_files:
         faults.append("project_files is empty: the agent must find a project")
+    given, written = {f.path for f in sc.project_files}, {f.path for f in sc.solution_files}
+    faults += [f"removed_files names {p}, which is not in project_files" for p in sc.removed_files if p not in given]
+    faults += [f"{p} is in removed_files and in solution_files" for p in sc.removed_files if p in written]
     if not changed_files(sc):
         faults.append("solution_files changes nothing of the project")
     visible = [*sc.project_files, *sc.solution_files]
@@ -203,21 +212,23 @@ def _own_argv(stack: Stack, files: list[str]) -> list[str]:
     return [*head, *files]
 
 
+def run_own(box, stack: Stack, files: list[str]) -> dict[str, bool]:
+    """The outcomes of these tests of the project, in an open sandbox."""
+    box.run("timeout -k 5 30 " + shlex.join(_own_argv(stack, files)))
+    return dict(read_outcomes(stack.bench, box.log()))
+
+
 def own_tests(sc: Scenario, stack: Stack, sandbox) -> tuple[list[str], dict | None]:
     """Run the project's own tests. Returns the faults and the `stable` of task.json: the given test files that pass,
     unchanged, on the project as given and on the reference."""
     own = re.compile(stack.own_tests)
     project = {f.path: f.content for f in sc.project_files}
-    final = {**project, **{f.path: f.content for f in sc.solution_files}}
-
-    def run(box, files: list[str]) -> dict[str, bool]:
-        box.run("timeout -k 5 30 " + shlex.join(_own_argv(stack, files)))
-        return dict(read_outcomes(stack.bench, box.log()))
-
+    final = finished(sc)
+    run = lambda box, files: run_own(box, stack, files)
     green = lambda outcomes: bool(outcomes) and all(outcomes.values())
-    if finished := sorted(p for p in final if own.search(p)):
+    if last := sorted(p for p in final if own.search(p)):
         with sandbox.session(stack, final) as box:
-            outcomes = run(box, finished)
+            outcomes = run(box, last)
         if not green(outcomes):
             failed = [n for n, ok in outcomes.items() if not ok] or "none ran"
             return [f"the project's own tests do not all pass on the reference: {failed}"], None

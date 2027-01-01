@@ -29,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     gen = sub.add_parser("generate", help="run or resume a campaign")
     gen.add_argument("config")
-    gen.add_argument("--count", type=int)
+    gen.add_argument("--count", type=int, help="how many scenarios; for a round, the most drafts of this run")
     for name, text in (("stats", "what the registry holds"), ("doctor", "check the sandbox and models")):
         sub.add_parser(name, help=text).add_argument("--home", default="data")
     data = sub.add_parser("dataset", help="build an immutable dataset version")

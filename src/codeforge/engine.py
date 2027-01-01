@@ -14,6 +14,7 @@ from . import prompts
 from .blueprints import plan
 from .config import CampaignConfig, ModelConfig
 from .dedup import signature, task_text
+from .families import ROUNDS, plan_round
 from .providers import Provider, ProviderError, extract_json
 from .quality import score
 from .registry import Registry
@@ -55,13 +56,47 @@ class Engine:
 
     def run(self) -> dict[str, int]:
         cfg = self.cfg
+        if cfg.round:
+            return self._round()
         blueprints = plan(cfg.stacks, cfg.count, cfg.seed, cfg.difficulties, cfg.skills or None)
         done = self.registry.done_slots(cfg.name)
         todo = [(slot, bp) for slot, bp in enumerate(blueprints) if slot not in done]
         self.log("campaign_start", config=cfg.model_dump(), remaining=len(todo))
         self.echo(f"campaign {cfg.name}: {len(todo)} to do, {len(done)} already done")
         counts: dict[str, int] = {}
-        finished = 0
+        self._batches(todo, counts)
+        self.log("campaign_end", counts=counts)
+        return counts
+
+    def _round(self) -> dict[str, int]:
+        """A round of the code range: each cell is drafted until its share is accepted or its drafts are spent.
+
+        A wave drafts only what the shares still miss, so that no cell ever gets more than its share."""
+        cfg, shares = self.cfg, ROUNDS[self.cfg.round].shares
+        cells = plan_round(cfg.round, cfg.seed, cfg.stacks)
+        left = cfg.count if "count" in cfg.model_fields_set else sum(map(len, cells.values()))
+        self.log("campaign_start", config=cfg.model_dump(), shares={"|".join(map(str, c)): n for c, n in shares.items()})
+        counts: dict[str, int] = {}
+        tried: set[int] = set()  # a slot whose model failed stays open for the next run, not for this one
+        while left > 0:
+            accepted, spent = self.registry.accepted(cfg.name), self.registry.done_slots(cfg.name) | tried
+            ranked = [(rank, slot, bp) for cell, drafts in cells.items()
+                      for rank, (slot, bp) in enumerate([d for d in drafts if d[0] not in spent][:max(shares[cell] - accepted[cell], 0)])]
+            todo = [(slot, bp) for _, slot, bp in sorted(ranked, key=lambda r: r[:2])][:left]  # every cell moves forward together
+            if not todo:
+                break
+            self.echo(f"round {cfg.round}: {sum(accepted.values())} of {sum(shares.values())} accepted, {len(todo)} drafts to do")
+            self._batches(todo, counts)
+            tried |= {slot for slot, _ in todo}
+            left -= len(todo)
+        accepted = self.registry.accepted(cfg.name)
+        missing = {"|".join(map(str, cell)): share - accepted[cell] for cell, share in shares.items() if accepted[cell] < share}
+        self.log("campaign_end", counts=counts, accepted=sum(accepted.values()), missing=missing)
+        self.echo(f"round {cfg.round}: {sum(accepted.values())} of {sum(shares.values())} accepted; still missing: {missing or 'nothing'}")
+        return counts
+
+    def _batches(self, todo: list[tuple[int, Blueprint]], counts: dict[str, int]) -> None:
+        cfg, finished = self.cfg, 0
         for start in range(0, len(todo), cfg.batch_size):
             with ThreadPoolExecutor(max_workers=cfg.workers) as pool:
                 futures = {pool.submit(self._slot, slot, bp): (slot, bp) for slot, bp in todo[start:start + cfg.batch_size]}
@@ -74,9 +109,8 @@ class Engine:
                         status = "error"
                         self.log("slot_error", slot=slot, error=f"{type(exc).__name__}: {exc}")
                     counts[status] = counts.get(status, 0) + 1
-                    self.echo(f"[{finished}/{len(todo)}] {bp.stack}/{bp.task_type}/{bp.difficulty} {bp.domain}: {status}")
-        self.log("campaign_end", counts=counts)
-        return counts
+                    about = f"{bp.code_family}/{bp.kind}" if bp.code_family else bp.task_type
+                    self.echo(f"[{finished}/{len(todo)}] {bp.stack}/{about}/{bp.difficulty} {bp.domain}: {status}")
 
     def _slot(self, slot: int, bp: Blueprint) -> str:
         cfg = self.cfg
@@ -102,7 +136,7 @@ class Engine:
     def _attempt(self, slot: int, bp: Blueprint, model: ModelConfig, seed: int) -> str:
         """One fresh draft, then targeted repairs driven by what verification reported."""
         answer = self._ask(model, prompts.generation(bp), prompts.draft_schema(bp), seed)
-        draft = Draft.model_validate(extract_json(answer))
+        draft = prompts.read_draft(bp, extract_json(answer))
         fixer = model.model_copy(update={"temperature": min(model.temperature, self.cfg.repair_temperature)})
         sc = best = None
         for round_ in range(self.cfg.max_repairs + 1):

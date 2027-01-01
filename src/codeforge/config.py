@@ -5,6 +5,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from .families import ROUNDS
 from .stacks import STACKS
 
 
@@ -19,7 +20,8 @@ class ModelConfig(BaseModel):
 class CampaignConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(pattern=r"^[\w.-]+$")
-    count: int = Field(200, ge=1)
+    count: int = Field(200, ge=1)   # with a round: the most drafts of one run, when it is given
+    round: str = ""                 # a round of the code range: its shares (families.py) replace the plan below
     batch_size: int = Field(8, ge=1)
     workers: int = Field(3, ge=1, le=16)
     seed: int = 0
@@ -39,6 +41,10 @@ class CampaignConfig(BaseModel):
     def model_post_init(self, _context) -> None:
         if unknown := set(self.stacks) - set(STACKS):
             raise ValueError(f"unknown stacks: {sorted(unknown)}")
+        if self.round and self.round not in ROUNDS:
+            raise ValueError(f"unknown round {self.round!r}: {sorted(ROUNDS)}")
+        if self.round and not all(STACKS[name].bench for name in self.stacks):
+            raise ValueError("a round of the code range names its stacks: bench-python, bench-node")
 
 
 def load(path: str | Path) -> CampaignConfig:
