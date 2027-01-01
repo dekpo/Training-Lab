@@ -75,22 +75,33 @@ def blueprint_faults(bp: Blueprint) -> list[str]:
     return [f"the domain {bp.domain!r} is an exam subject ({name})" for name in subjects(bp.domain)]
 
 
+SUBJECT_NAMES = tuple(_SUBJECTS)
+
+
+def _written(sc: Scenario) -> dict[str, str]:
+    return {"the title": sc.title, "the request": sc.request,
+            **{f"the label of R{i}": r.label for i, r in enumerate(sc.requirements, 1)}}
+
+
+def subject_faults(sc: Scenario) -> list[str]:
+    """The exam subjects named by a scenario's texts and paths."""
+    faults = [f"{where} is about an exam subject ({subject})" for where, text in _written(sc).items()
+              for subject in subjects(text, sentences=True)]
+    faults += [f"the path {f.path} names an exam subject ({subject})"
+               for group in (sc.project_files, sc.solution_files, sc.test_files) for f in group
+               for part in PurePosixPath(f.path).parts for subject in subjects(part.split(".")[0])]
+    return list(dict.fromkeys(faults))
+
+
 def exam_faults(sc: Scenario, name: str = "") -> list[str]:
     """Every reason to keep a scenario out of the training tasks, `name` being the one its task would have."""
     texts, files, names = _marks()
-    faults = blueprint_faults(sc.blueprint)
-    written = {"the title": sc.title, "the request": sc.request,
-               **{f"the label of R{i}": r.label for i, r in enumerate(sc.requirements, 1)}}
-    for where, text in written.items():
-        if found := texts.get(text_hash(text)):
-            faults.append(f"{where} is the text of {found}")
-        faults += [f"{where} is about an exam subject ({subject})" for subject in subjects(text, sentences=True)]
+    faults = blueprint_faults(sc.blueprint) + subject_faults(sc)
+    faults += [f"{where} is the text of {found}" for where, text in _written(sc).items() if (found := texts.get(text_hash(text)))]
     if name in names:
         faults.append(f"the name {name!r} is an exam's")
     for group in (sc.project_files, sc.solution_files, sc.test_files):
         for f in group:
             if len(f.content) >= MIN_MARKED_FILE_CHARS and (found := files.get(file_hash(f.content))):
                 faults.append(f"{f.path} is a file of {found}")
-            faults += [f"the path {f.path} names an exam subject ({subject})"
-                       for part in PurePosixPath(f.path).parts for subject in subjects(part.split(".")[0])]
     return list(dict.fromkeys(faults))

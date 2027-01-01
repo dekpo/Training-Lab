@@ -41,7 +41,7 @@ def cosine(a: list[float], b: list[float]) -> float:
 
 
 def task_text(sc: Scenario) -> str:
-    return "\n".join([sc.description, sc.interface, *sc.functional_requirements])
+    return "\n".join([sc.description, sc.interface, *sc.functional_requirements, *([sc.request] if sc.blueprint.code_family else [])])
 
 
 def signature(sc: Scenario) -> dict:

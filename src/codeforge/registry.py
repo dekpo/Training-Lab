@@ -5,6 +5,7 @@ import hashlib
 import json
 import sqlite3
 import threading
+from collections import Counter
 from pathlib import Path
 
 from .dedup import NEAR_DUPLICATE, RELATED, compare
@@ -60,14 +61,19 @@ class Registry:
                 if self.duplicate_of(signature, sc.id):
                     status = sc.validation.status = Status.DUPLICATE
                 else:
-                    split = self._assign(family, signature, sc.id)
+                    planned = {None: "", True: "validation", False: "train"}[sc.blueprint.held_out]
+                    split = self._assign(family, signature, sc.id, planned)
             self.db.execute("INSERT OR REPLACE INTO scenarios VALUES(?,?,?,?,?,?,?,?,?,?,?)", (
                 sc.id, campaign, slot, status.value, family, split, sc.blueprint.stack, sc.blueprint.difficulty,
                 sc.quality_score, json.dumps(signature), sc.model_dump_json()))
             return split
 
-    def _assign(self, family: str, signature: dict, own_id: str) -> str:
+    def _assign(self, family: str, signature: dict, own_id: str, planned: str = "") -> str:
+        """`planned`: the side the blueprint's subject has in families.py; a split already stored is never changed."""
         row = self.db.execute("SELECT split FROM family_split WHERE family=?", (family,)).fetchone()
+        if row and planned and row[0] != planned:
+            return "quarantine"
+        row = row or ((planned,) if planned else None)
         related = {split for i, split, other in self._live()
                    if i != own_id and split and compare(signature, other) >= RELATED}
         if len(related) > 1 or (row and related and row[0] not in related):
@@ -75,6 +81,14 @@ class Registry:
         split = row[0] if row else (related.pop() if related else split_for(family))
         self.db.execute("INSERT OR IGNORE INTO family_split VALUES(?,?)", (family, split))
         return split
+
+    def accepted(self, campaign: str) -> Counter:
+        """How many tasks each cell (code family, kind, held out) of a campaign's round holds."""
+        query = """SELECT json_extract(body, '$.blueprint.code_family'), json_extract(body, '$.blueprint.kind'),
+                          json_extract(body, '$.blueprint.held_out') FROM scenarios
+                   WHERE campaign=? AND status='validated' AND split IN ('train', 'validation')"""
+        with self.lock:
+            return Counter((family, kind, bool(held)) for family, kind, held in self.db.execute(query, (campaign,)))
 
     def query(self, statuses=("validated",), split: str | None = None, stacks=None, difficulties=None,
               min_quality: float = 0.0) -> list[tuple[Scenario, str]]:
