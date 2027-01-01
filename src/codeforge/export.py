@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .registry import Registry
 from .schema import Scenario, SourceFile
+from .stacks import STACKS
 
 SYSTEM = "You are a careful software engineer. Give complete, working code."
 FORMATS = ("messages", "sharegpt", "alpaca", "tasks")
@@ -36,7 +37,14 @@ def response(sc: Scenario) -> str:
     return f"{sc.solution_explanation}\n\n{render_files(sc.solution_files)}"
 
 
+BENCH_STACKS = tuple(name for name, stack in STACKS.items() if stack.bench)
+NOT_FROM_HERE = ("a task of bench-python or bench-node is no training example: the examples are the traces of a teacher "
+                 "that the extension's bench runs on it (codeforge bench-tasks exports the task)")
+
+
 def messages(sc: Scenario) -> list[dict]:
+    if sc.blueprint.stack in BENCH_STACKS:
+        raise ValueError(NOT_FROM_HERE)
     head = [{"role": "system", "content": SYSTEM}]
     observations = sc.provenance.get("observations")
     if not (sc.agent_steps and observations):
@@ -71,6 +79,8 @@ def record(sc: Scenario, fmt: str) -> dict:
 
 def build(registry: Registry, out_dir: str | Path, version: str, formats=FORMATS, include_unverified=False,
           stacks=None, difficulties=None, min_quality: float = 0.0) -> dict:
+    if asked := [s for s in stacks or () if s in BENCH_STACKS]:
+        raise ValueError(f"{', '.join(asked)}: {NOT_FROM_HERE}")
     target = Path(out_dir) / version
     if target.exists():
         raise FileExistsError(f"dataset version {version} already exists; versions are immutable")
@@ -79,7 +89,8 @@ def build(registry: Registry, out_dir: str | Path, version: str, formats=FORMATS
     manifest = {"version": version, "statuses": statuses, "filters": {
         "stacks": stacks, "difficulties": difficulties, "min_quality": min_quality}, "splits": {}, "files": {}}
     for split in ("train", "validation", "test"):
-        rows = [sc for sc, _ in registry.query(statuses, split, stacks, difficulties, min_quality)]
+        rows = [sc for sc, _ in registry.query(statuses, split, stacks, difficulties, min_quality)
+                if sc.blueprint.stack not in BENCH_STACKS]
         manifest["splits"][split] = [sc.id for sc in rows]
         for fmt in formats:
             path = target / f"{split}.{fmt}.jsonl"

@@ -35,10 +35,13 @@ dataset, and `train-prepare` is not used for the code range.
 ## Identifiers
 
 - **Package:** `codeforge`, in `src/codeforge/`; Python 3.12 or later, run with `uv`.
-- **Commands:** `uv run codeforge generate <config> | stats | dataset <version> | bench <model> |
-  train-prepare <version> <model> | doctor`. Campaign settings are in `configs/`.
+- **Commands:** `uv run codeforge generate <config> | stats | dataset <version> |
+  bench-tasks <version> --out <folder> | bench <model> | train-prepare <version> <model> | doctor`. Campaign settings are in `configs/`.
 - **Tests:** `uv run pytest -m "not docker"` on the PC; `uv run pytest` on the Mac, with the sandbox
-  (`scripts/up.sh`, `scripts/build-images.sh`).
+  (`scripts/up.sh`, `scripts/build-images.sh`). The tests marked `judge` need the sibling clone of the extension, built
+  (`CODEFORGE_BENCH_CLONE` names another place); they are skipped without it.
+- **Code range:** stacks `bench-python` and `bench-node`, named in a campaign's `stacks` to be used. `contract.py` holds
+  what the extension's `real-check.js` refuses, `exams.py` the exam guard, `benchtasks.py` the export.
 - **State in the folder, outside git:** `data/`: `registry.db` (every attempt, and the permanent split of each family:
   never delete it), `logs/`, `datasets/`, `bench/`, `training/`.
 - **State outside the folder:** `~/.codeforge`, or `CODEFORGE_HOME` (sandbox VM, images, models, logs of the engine).

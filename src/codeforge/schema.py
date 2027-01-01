@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: `request` and `requirements`, for the stacks the extension's bench runs
 
 
 class Status(str, Enum):
@@ -41,6 +41,13 @@ class AgentStep(BaseModel):
     content: str = ""
 
 
+class Requirement(BaseModel):
+    """One requirement of a bench task. Its limits are checked by `contract.py`, so that a fault is repaired."""
+    label: str = Field(description="What is checked, in one sentence")
+    tests: list[str] = Field(description="Names of the tests that must all pass: method names, or test titles")
+    guard: bool = Field(False, description="True when it already holds in the project as given and must stay so")
+
+
 class Draft(BaseModel):
     """Exactly what a generator model must return."""
     title: str = Field(min_length=5)
@@ -57,6 +64,8 @@ class Draft(BaseModel):
     evaluation_criteria: list[str] = Field(min_length=2)
     common_mistakes: list[str] = Field(min_length=2)
     agent_steps: list[AgentStep] = Field(default_factory=list)
+    request: str = Field("", description="The user's own words: sentences that ask for every requirement, never a list of ids")
+    requirements: list[Requirement] = Field(default_factory=list)
 
 
 class CheckResult(BaseModel):

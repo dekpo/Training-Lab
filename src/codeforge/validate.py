@@ -4,13 +4,14 @@ from __future__ import annotations
 import posixpath
 import re
 
+from . import contract
 from .mutate import mutants
 from .safety import screen
 from .sandbox import DockerSandbox, SandboxUnavailable
 from .schema import CheckResult, Scenario, SourceFile, Status, Validation
 from .stacks import STACKS, Stack
 
-VALIDATOR_VERSION = "1"
+VALIDATOR_VERSION = "2"  # 2: bench_contract
 MIN_TESTS, MIN_MUTANTS, MIN_KILL_RATIO = 3, 3, 0.6
 
 # Generated files must not reconfigure the runner or the checkers.
@@ -25,6 +26,11 @@ _CHEATS = re.compile(
     r"\b(it|test|describe)\.(skip|todo|only)\b|markTest(Skipped|Incomplete)")
 
 
+def name_refused(path: str, stack: Stack) -> bool:
+    """A file that would reconfigure the runner, unless this stack's projects hold it by nature."""
+    return bool(_FORBIDDEN_NAMES.search(path)) and posixpath.basename(path) not in stack.allowed_names
+
+
 def files_dict(files: list[SourceFile]) -> dict[str, str]:
     return {f.path: f.content for f in files}
 
@@ -36,7 +42,7 @@ def layout_problems(sc: Scenario, stack: Stack) -> list[str]:
         if len({f.path for f in group}) != len(group):
             problems.append("duplicate file paths")
     for path in {*project, *solution, *tests}:
-        if _FORBIDDEN_NAMES.search(path) or path in stack.harness:
+        if name_refused(path, stack) or path in stack.harness:
             problems.append(f"file name not allowed: {path}")
     if stack.image:
         pattern = re.compile(stack.test_pattern)
@@ -66,7 +72,7 @@ def normalise(sc) -> None:
     for name in ("project_files", "solution_files", "test_files"):  # a repeated path: the last one wins
         setattr(sc, name, list({f.path: f for f in getattr(sc, name)}.values()))
     pattern = re.compile(stack.test_pattern)
-    allowed = lambda f: not _FORBIDDEN_NAMES.search(f.path) and f.path not in stack.harness
+    allowed = lambda f: not name_refused(f.path, stack) and f.path not in stack.harness
     if stack.name == "sql":
         for f in sc.test_files:
             if f.path.startswith("tests/") and "." not in f.path.rsplit("/", 1)[-1]:
@@ -121,25 +127,32 @@ class Validator:
         problems = layout_problems(sc, stack)
         if not add("layout", not problems, "; ".join(problems)):
             return finish()
+        faults = contract.static_faults(sc, stack) if stack.bench else []
         if stack.image is None:
             add("execution", None, "this kind of answer cannot be executed")
             return finish()
         if not self.sandbox.available(stack.image):
+            if faults:
+                add("bench_contract", False, "\n".join(faults))
             add("execution", None, f"sandbox image {stack.image} unavailable; nothing was executed")
             return finish()
         try:
             report.runner_image = self.sandbox.image_id(stack.image)
-            self._execute(sc, stack, independent_tests, add)
+            self._execute(sc, stack, independent_tests, add, faults)
         except SandboxUnavailable as exc:
             add("execution", None, str(exc))
+        if stack.bench:  # every fault at once, whatever stopped the run: one repair can answer them all
+            measured = "bench" in sc.provenance
+            add("bench_contract", False if faults else True if measured else None,
+                "\n".join(faults) or "the hidden tests were not compared with the requirements")
         return finish()
 
-    def _execute(self, sc, stack, independent_tests, add) -> None:
+    def _execute(self, sc, stack, independent_tests, add, faults) -> None:
         project, solution, tests = map(files_dict, (sc.project_files, sc.solution_files, sc.test_files))
         solved = {**project, **solution}
         code = {p: c for p, c in solution.items() if p.endswith(stack.solution_suffixes)}
-        source = [p for p in code if p.endswith((".py", ".js", ".mjs", ".ts", ".tsx", ".php", ".sql", ".sh"))]
-        checkable = source + [p for p in tests if p.endswith((".py", ".js", ".mjs", ".ts", ".tsx", ".php"))]
+        source = [p for p in code if p.endswith((".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".php", ".sql", ".sh"))]
+        checkable = source + [p for p in tests if p.endswith((".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".php"))]
 
         with self.sandbox.session(stack, {**solved, **tests}) as box:
             ok = True
@@ -168,18 +181,32 @@ class Validator:
         else:
             add("baseline", not before.green, "tests already pass without the solution")
 
+        wrong: dict[str, dict] = {}  # requirement -> one faulty solution that breaks it alone
+        if stack.bench:
+            faults += contract.run_faults(sc, before, runs[0])
+            own_faults, stable = contract.own_tests(sc, stack, self.sandbox)
+            faults += own_faults
+            sc.provenance["bench"] = {"stable": stable, "wrong": []}
+            # No hidden test can notice a bug put in the project's own tests.
+            code = {p: c for p, c in code.items() if not re.search(stack.own_tests, p)}
+
         killed, survived = 0, []
         changed = _changed(code, project)
         for label, mutated in mutants(changed, stack.comment, limit=16):
             with self.sandbox.session(stack, {**solved, **mutated, **tests}) as box:
                 if box.run(stack.syntax, sol=source, everything=checkable).exit_code != 0:
                     continue  # broken mutant, says nothing about the tests
-                if box.test().green:
-                    survived.append(label)
-                else:
-                    killed += 1
+                result = box.test()
+            if result.green:
+                survived.append(label)
+            else:
+                killed += 1
+                if stack.bench and (broken := contract.broken_by(sc, result)):
+                    wrong.setdefault(broken, {"label": label, "breaks": broken, "files": mutated})
             if killed + len(survived) >= 8:
                 break
+        if stack.bench:
+            sc.provenance["bench"]["wrong"] = [wrong[k] for k in sorted(wrong, key=lambda k: int(k[1:]))][:10]
         total = killed + len(survived)
         if total < MIN_MUTANTS:
             add("mutation", None, f"only {total} usable mutants")
@@ -194,7 +221,7 @@ class Validator:
             return
         other = files_dict(independent_tests)
         pattern = re.compile(stack.test_pattern)
-        if any(not pattern.search(p) or _FORBIDDEN_NAMES.search(p) or _CHEATS.search(c) for p, c in other.items()):
+        if any(not pattern.search(p) or name_refused(p, stack) or _CHEATS.search(c) for p, c in other.items()):
             add("independent_tests", None, "reviewer returned unusable test files")
             return
         with self.sandbox.session(stack, {**solved, **other}) as box:

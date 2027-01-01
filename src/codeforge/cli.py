@@ -1,4 +1,4 @@
-"""codeforge: generate | stats | dataset | bench | train-prepare | doctor | revalidate"""
+"""codeforge: generate | stats | dataset | bench-tasks | bench | train-prepare | doctor | revalidate"""
 from __future__ import annotations
 
 import argparse
@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import bench, export, train
+from . import bench, benchtasks, export, train
 from .config import ModelConfig, load
 from .engine import Engine
 from .providers import OllamaProvider, ProviderError
@@ -39,6 +39,10 @@ def main(argv: list[str] | None = None) -> int:
     data.add_argument("--difficulty", action="append")
     data.add_argument("--min-quality", type=float, default=0.0)
     data.add_argument("--include-unverified", action="store_true")
+    tasks = sub.add_parser("bench-tasks", help="write the validated bench scenarios as task folders of the extension's bench")
+    tasks.add_argument("version")
+    tasks.add_argument("--out", required=True, help="a folder outside git; its index.json keeps every number given")
+    tasks.add_argument("--home", default="data")
     mark = sub.add_parser("bench", help="score a model on the held-out test split")
     mark.add_argument("model")
     mark.add_argument("--home", default="data")
@@ -86,6 +90,15 @@ def main(argv: list[str] | None = None) -> int:
                                 include_unverified=args.include_unverified, stacks=args.stack,
                                 difficulties=args.difficulty, min_quality=args.min_quality)
         print({split: len(ids) for split, ids in manifest["splits"].items()})
+    elif args.command == "bench-tasks":
+        try:
+            result = benchtasks.export(Registry(args.home), args.version, args.out)
+        except ValueError as exc:
+            sys.exit(str(exc))
+        print(f"{len(result['written'])} tasks written to {args.out}, {len(result['refused'])} refused")
+        for scenario, faults in result["refused"].items():
+            print(f"{scenario}:\n" + "\n".join(f"  - {fault}" for fault in faults))
+        return 1 if result["refused"] else 0
     elif args.command == "bench":
         scenarios = [sc for sc, _ in Registry(args.home).query(split="test")][: args.limit]
         out = Path(args.home) / "bench" / f"{args.model.replace('/', '_').replace(':', '_')}.json"

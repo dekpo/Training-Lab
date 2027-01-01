@@ -133,7 +133,7 @@ class Engine:
             problem = "\n".join(f"{c.name}: {c.detail}" for c in failures if c.outcome == "fail")
             try:
                 current = Draft.model_validate(sc.model_dump(include=set(Draft.model_fields)))
-                reply = self._ask(fixer, prompts.repair(bp, current, problem), prompts.Patch.model_json_schema(),
+                reply = self._ask(fixer, prompts.repair(bp, current, problem), prompts.patch_schema(bp),
                                   seed + round_ + 1)
                 draft = prompts.apply_patch(current, prompts.Patch.model_validate(extract_json(reply)))
             except (ProviderError, ValidationError) as exc:

@@ -22,6 +22,7 @@ uv run codeforge generate configs/pilot.yaml          # 22 scénarios
 uv run codeforge generate configs/campaign-200.yaml   # 220 scénarios, reprenable après interruption
 uv run codeforge stats
 uv run codeforge dataset v1                           # data/datasets/v1/ + manifest.json
+uv run codeforge bench-tasks round-a --out <dossier>  # tâches pour le banc de l'extension (dossier hors de git)
 uv run codeforge bench qwen3-coder-next                # score sur le jeu de test retenu
 uv run codeforge train-prepare v1 <modèle MLX>        # écrit la config LoRA et affiche la commande
 uv run pytest                                         # -m "not docker" sans la VM

@@ -4,7 +4,7 @@ import json
 
 from pydantic import BaseModel
 
-from .schema import Blueprint, Draft, Scenario, SourceFile
+from .schema import Blueprint, Draft, Requirement, Scenario, SourceFile
 from .stacks import STACKS
 
 SYSTEM = (
@@ -64,10 +64,31 @@ class Patch(BaseModel):
     description: str = ""
     interface: str = ""
     functional_requirements: list[str] = []
+    request: str = ""
+    requirements: list[Requirement] = []
+
+
+# Fields that only the stacks run by the extension's bench use: the other stacks' models never see them.
+_BENCH_FIELDS = {"request", "requirements"}
+
+
+def _unused(bp: Blueprint) -> set[str]:
+    return set() if STACKS[bp.stack].bench else _BENCH_FIELDS
+
+
+def patch_schema(bp: Blueprint) -> dict:
+    schema = Patch.model_json_schema()
+    for name in _unused(bp):
+        schema["properties"].pop(name)
+    if _unused(bp):
+        schema["$defs"].pop("Requirement")
+    return schema
 
 
 def repair(bp: Blueprint, draft: Draft, problem: str) -> list[dict]:
-    current = draft.model_dump_json(include=set(Draft.model_fields) - {"agent_steps"})
+    current = draft.model_dump_json(include=set(Draft.model_fields) - {"agent_steps"} - _unused(bp))
+    contract = ("" if _unused(bp) else " If bench_contract failed, each line of it is one fault: return the corrected request or "
+                "the whole corrected list of requirements when the fault is there.")
     return [*generation(bp), {"role": "assistant", "content": current},
             {"role": "user", "content": "Verification rejected this exercise:\n" + problem[:6000] +
              "\n\nFirst explain the root cause in `diagnosis`, deciding whether the solution, a test or the starter "
@@ -76,7 +97,7 @@ def repair(bp: Blueprint, draft: Draft, problem: str) -> list[dict]:
              "asserting exact values and boundaries. If tests already pass without the solution, make the starter "
              "code really missing or wrong. If only the independent tester's tests failed, either the solution breaks "
              "the requirements, or they are ambiguous: in that case also return an improved description, interface or "
-             "functional_requirements that state the exact behaviour, names and types."}]
+             "functional_requirements that state the exact behaviour, names and types." + contract}]
 
 
 def apply_patch(draft: Draft, patch: Patch) -> Draft:
@@ -86,7 +107,8 @@ def apply_patch(draft: Draft, patch: Patch) -> Draft:
         files.update({f.path: f.model_dump() for f in getattr(patch, name)})
         data[name] = list(files.values())
     data.update({k: v for k, v in (("description", patch.description), ("interface", patch.interface),
-                                   ("functional_requirements", patch.functional_requirements)) if v})
+                                   ("functional_requirements", patch.functional_requirements),
+                                   ("request", patch.request), ("requirements", patch.requirements)) if v})
     return Draft.model_validate(data)
 
 
@@ -115,5 +137,11 @@ def draft_schema(bp: Blueprint) -> dict:
     schema = Draft.model_json_schema()
     required = set(schema.get("required", [])) | {"test_files", "project_files"}
     schema["properties"].pop("agent_steps")  # built by the factory from real execution
+    if _unused(bp):
+        for name in _BENCH_FIELDS:
+            schema["properties"].pop(name)
+        schema["$defs"].pop("Requirement")
+    else:
+        required |= _BENCH_FIELDS
     schema["required"] = sorted(required & set(schema["properties"]))
     return schema
