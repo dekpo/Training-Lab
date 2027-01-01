@@ -17,4 +17,4 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["docker: needs the sandbox VM and runner images"]
+markers = ["docker: needs the sandbox VM and runner images", "judge: runs the built extension of the sibling clone"]
