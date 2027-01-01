@@ -11,7 +11,7 @@ from .export import SYSTEM, instruction
 from .providers import Provider, ProviderError, extract_json
 from .schema import Scenario, SourceFile
 from .stacks import STACKS
-from .validate import _CHEATS, _FORBIDDEN_NAMES, Validator, files_dict
+from .validate import _CHEATS, Validator, files_dict, name_refused
 
 
 class Answer(BaseModel):
@@ -21,7 +21,7 @@ class Answer(BaseModel):
 def solve(sc: Scenario, files: list[SourceFile], validator: Validator) -> bool:
     stack = STACKS[sc.blueprint.stack]
     tests, answer = files_dict(sc.test_files), files_dict(files)
-    if any(p in tests or p in stack.harness or _FORBIDDEN_NAMES.search(p) or _CHEATS.search(c) for p, c in answer.items()):
+    if any(p in tests or p in stack.harness or name_refused(p, stack) or _CHEATS.search(c) for p, c in answer.items()):
         return False
     with validator.sandbox.session(stack, {**files_dict(sc.project_files), **answer, **tests}) as box:
         result = box.test()
