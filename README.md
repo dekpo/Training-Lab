@@ -77,8 +77,8 @@ dans `data/registry.db` : **ne supprimez pas ce fichier** entre deux versions, s
 
 ## Modules
 
-`generate` : `engine.py`, `providers.py`, `prompts.py`, `blueprints.py` · `validation` : `validate.py`, `sandbox.py`,
-`stacks.py`, `mutate.py`, `safety.py` · `données` : `registry.py`, `dedup.py`, `quality.py`, `export.py` ·
+`generate` : `engine.py`, `providers.py`, `prompts.py`, `blueprints.py`, `families.py` · `validation` : `validate.py`,
+`familychecks.py`, `sandbox.py`, `stacks.py`, `mutate.py`, `safety.py` · `données` : `registry.py`, `dedup.py`, `quality.py`, `export.py` ·
 `évaluation` : `bench.py` · `entraînement` : `train.py` (ne lit que les fichiers exportés).
 
 Ajouter un fournisseur : une classe avec `chat()` et `embed()`. Ajouter une technologie : une entrée `Stack` et une image.

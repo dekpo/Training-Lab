@@ -42,6 +42,9 @@ dataset, and `train-prepare` is not used for the code range.
   (`CODEFORGE_BENCH_CLONE` names another place); they are skipped without it.
 - **Code range:** stacks `bench-python` and `bench-node`, named in a campaign's `stacks` to be used. `contract.py` holds
   what the extension's `real-check.js` refuses, `exams.py` the exam guard, `benchtasks.py` the export.
+- **The six families** of the code range: `families.py` holds their texts, the shares of each round and the subjects, each with
+  its side of the held-out line (never move one); `familychecks.py` what a draft must prove. A campaign with `round: a` and
+  the two stacks drafts until the shares are accepted.
 - **State in the folder, outside git:** `data/`: `registry.db` (every attempt, and the permanent split of each family:
   never delete it), `logs/`, `datasets/`, `bench/`, `training/`.
 - **State outside the folder:** `~/.codeforge`, or `CODEFORGE_HOME` (sandbox VM, images, models, logs of the engine).
