@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import io
+import re
 import shlex
 import subprocess
 import tarfile
 import uuid
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .stacks import REPORT, Stack
 
@@ -23,6 +24,7 @@ class RunResult:
     tests: int = 0
     failed: int = 0
     skipped: int = 0
+    outcomes: list[tuple[str, bool]] = field(default_factory=list)  # bench stacks only, in the order of the report
 
     @property
     def green(self) -> bool:
@@ -41,6 +43,44 @@ def parse_junit(xml: str) -> tuple[int, int, int]:
     failed = sum(1 for c in cases if c.find("failure") is not None or c.find("error") is not None)
     skipped = sum(1 for c in cases if c.find("skipped") is not None)
     return len(cases), failed, skipped
+
+
+# The two readers below are the bench's own (`unittestOutcomes` and `tapOutcomes` of the extension), rule for
+# rule: what they cannot read, the bench counts as a failed test.
+_UNITTEST_LINE = re.compile(r"^(test_\w+) \([^)]*\)\s*\.\.\.\s?(.*)$", re.ASCII)
+_UNITTEST_SAID = re.compile(r"^(ok|FAIL|ERROR|skipped.*)$")
+_TAP_LINE = re.compile(r"^\s*(not )?ok \d+ - (.+?)\s*(?:#.*)?$", re.MULTILINE)
+
+
+def unittest_outcomes(output: str) -> list[tuple[str, bool]]:
+    """(name, passed) of each test in unittest's verbose report."""
+    outcomes, waiting = [], ""
+    for line in re.split(r"\r?\n", output):
+        if started := _UNITTEST_LINE.match(line):
+            waiting = started[1]
+            if said := _UNITTEST_SAID.match(started[2]):
+                outcomes.append((waiting, said[1] == "ok"))
+                waiting = ""
+        elif waiting and (said := _UNITTEST_SAID.match(line.strip())):
+            outcomes.append((waiting, said[1] == "ok"))
+            waiting = ""
+    return outcomes
+
+
+def tap_outcomes(output: str) -> list[tuple[str, bool]]:
+    """(name, passed) of each test in Node's TAP report."""
+    return [(m[2], m[1] is None) for m in _TAP_LINE.finditer(output)]
+
+
+def read_outcomes(runner: str, output: str) -> list[tuple[str, bool]]:
+    return unittest_outcomes(output) if runner == "unittest" else tap_outcomes(output)
+
+
+def bench_result(runner: str, exit_code: int, log: str) -> RunResult:
+    """A run of hidden tests, read as the bench reads it."""
+    outcomes = read_outcomes(runner, log)
+    skipped = len(re.findall(r"^\s*(?:not )?ok \d+ - .*# (?:SKIP|TODO)\b", log, re.MULTILINE)) if runner == "node-test" else 0
+    return RunResult(exit_code, log[-6000:], len(outcomes), sum(not ok for _, ok in outcomes), skipped, outcomes)
 
 
 def _archive(files: dict[str, str]) -> bytes:
@@ -133,8 +173,15 @@ class Session:
             return RunResult(124, "timed out")
         return RunResult(proc.returncode, proc.stdout.decode(errors="replace"))
 
+    def log(self) -> str:
+        """The whole report of the last command: `run` returns its end only."""
+        proc = self.box._docker("exec", self.name, "sh", "-c", "head -c 2000000 /tmp/out.log 2>/dev/null")
+        return proc.stdout.decode(errors="replace")
+
     def test(self) -> RunResult:
         result = self.run(self.stack.test)
+        if self.stack.bench:
+            return bench_result(self.stack.bench, result.exit_code, self.log())
         report = self.box._docker("exec", self.name, "sh", "-c", f"head -c 2000000 {REPORT} 2>/dev/null")
         result.tests, result.failed, result.skipped = parse_junit(report.stdout.decode(errors="replace"))
         return result

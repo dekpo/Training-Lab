@@ -28,6 +28,9 @@ class Stack:
     only_skills: tuple[str, ...] = ()
     user: str = "1000:1000"
     tmpfs_mb: int = 256
+    bench: str = ""                        # runner of the extension's bench: "unittest" or "node-test"
+    own_tests: str = ""                    # bench stacks: regex on the paths of the project's own tests
+    allowed_names: tuple[str, ...] = ()    # configuration files this stack's projects may hold
 
     def skills(self, catalogue: dict[str, str]) -> list[str]:
         pool = self.only_skills or tuple(catalogue)
@@ -104,6 +107,22 @@ _PHP = dict(
 _SHELL_SKILLS = ("business rules implementation", "data transformation and parsing", "debugging a logic error",
                  "handling malformed input", "refactoring for maintainability",
                  "injection and path-traversal hardening", "multi-file feature change", "agentic repository task")
+
+# Bench stacks: the hidden tests run as the extension's bench runs them (docs/formats/BENCH-TASK-FORMAT.md): from a
+# folder beside the project, one file at a time, 30 seconds each. What the factory added is out of the project by then.
+_HIDE = "rm -f eslint.config.mjs; if [ -d hidden ]; then rm -rf /tmp/hidden; mv hidden /tmp/hidden; fi; rc=0; "
+_WORST = "; c=$?; [ $c -le $rc ] || rc=$c; done; exit $rc"
+_BENCH_UNITTEST = (
+    _HIDE + "for f in /tmp/hidden/test_*.py; do timeout -k 5 30 python -c '"
+    "import sys, os, unittest; sys.path.insert(0, os.getcwd()); "
+    "suite = unittest.defaultTestLoader.discover(sys.argv[1], pattern=sys.argv[2]); "
+    "unittest.TextTestRunner(verbosity=2).run(suite)' /tmp/hidden \"$(basename \"$f\")\"" + _WORST)
+_BENCH_NODE = (
+    _HIDE + "for f in /tmp/hidden/*.test.cjs /tmp/hidden/*.test.mjs; do [ -e \"$f\" ] || continue; "
+    "timeout -k 5 30 node --test --test-reporter=tap \"$f\"" + _WORST)
+# These skills need a working start, or write a trajectory that is not the panel's.
+_NOT_FOR_BENCH = ("refactoring for maintainability", "performance optimization", "agentic repository task")
+_NODE_SYNTAX = "for f in {all}; do node --check \"$f\" || exit 1; done"
 
 _LIST = [
     Stack(name="python", language="python", technology="Python 3.12",
@@ -205,6 +224,25 @@ echo "<testsuite tests=\\"$total\\" failures=\\"$failed\\" errors=\\"0\\" skippe
           syntax="for f in {sol}; do bash -n \"$f\" || exit 1; done",
           test=f"mkdir -p /tmp/rep && bats --report-formatter junit -o /tmp/rep tests; rc=$?; cp /tmp/rep/report.xml {REPORT}; exit $rc",
           only_skills=_SHELL_SKILLS),
+    Stack(name="bench-python", language="python", technology="Python 3.12, standard library",
+          rules="Standard library only, in the code and in the tests. Hidden tests: files named hidden/test_*.py, directly in hidden/, "
+                "holding unittest.TestCase classes (never pytest). Each test is a method named test_..., a name used once in all "
+                "the files, without a docstring. They run with the project's root as working folder and first on sys.path: "
+                "`from package import module` finds the project's code. Import a name the work must add inside the test that "
+                "uses it. The project may hold tests of its own (tests/test_*.py, unittest), never the hidden ones.",
+          bench="unittest", own_tests=r"(^|/)test_\w+\.py$", exclude_skills=_NOT_FOR_BENCH,
+          **{**_PY, "test_pattern": r"^hidden/test_\w+\.py$", "test": _BENCH_UNITTEST, "harness": {}}),
+    Stack(name="bench-node", language="javascript", technology="Node.js, no package",
+          rules="Plain JavaScript for Node.js, no package at all. CommonJS, or ES modules when package.json says \"type\": \"module\". "
+                "Hidden tests: files directly in hidden/, named *.test.cjs for a CommonJS project and *.test.mjs for an ES-module "
+                "one, using only node:test and node:assert, as flat calls `test(\"title\", ...)`: no describe, no subtest, a title "
+                "used once in all the files and without # or \\. They run with the project's root as working folder and load its "
+                "code from there: require(path.join(process.cwd(), \"src\", \"x.js\")), or await import(pathToFileURL(path.join("
+                "process.cwd(), \"src\", \"x.js\")).href). The project may hold tests of its own (test/*.test.js, node:test), never the hidden ones.",
+          image="codeforge/node:1", solution_suffixes=(".js", ".mjs", ".cjs"), test_pattern=r"^hidden/[\w-]+(\.[\w-]+)*\.test\.(cjs|mjs)$",
+          checks=(("syntax", _NODE_SYNTAX), ("lint+security", "eslint -c /work/eslint.config.mjs --max-warnings 1000 {sol}")),
+          syntax=_NODE_SYNTAX, test=_BENCH_NODE, harness=_ESLINT, bench="node-test", own_tests=r"\.test\.(js|cjs|mjs)$",
+          allowed_names=("package.json",), exclude_skills=_NOT_FOR_BENCH),
     Stack(name="design", language="markdown", technology="Architecture and CI/CD design", image=None,
           rules="A written design answer (Markdown, or pipeline YAML) in solution_files. test_files must be empty.",
           solution_suffixes=(".md", ".yaml", ".yml"), test_pattern=r"$^",

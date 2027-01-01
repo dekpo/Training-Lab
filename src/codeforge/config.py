@@ -23,7 +23,8 @@ class CampaignConfig(BaseModel):
     batch_size: int = Field(8, ge=1)
     workers: int = Field(3, ge=1, le=16)
     seed: int = 0
-    stacks: list[str] = Field(default_factory=lambda: list(STACKS))
+    # A campaign names the bench stacks to get them: the plans of the earlier campaigns stay what they were.
+    stacks: list[str] = Field(default_factory=lambda: [name for name, stack in STACKS.items() if not stack.bench])
     difficulties: list[str] = Field(default_factory=lambda: ["easy", "medium", "hard", "expert"])
     skills: list[str] = Field(default_factory=list)
     generators: list[ModelConfig] = Field(min_length=1)   # rotated across scenarios

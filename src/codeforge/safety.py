@@ -18,7 +18,7 @@ _RULES = {
 
 
 def screen(draft: Draft) -> list[str]:
-    text = "\n".join([draft.context, draft.description, draft.solution_explanation,
+    text = "\n".join([draft.request, draft.context, draft.description, draft.solution_explanation,
                       *(f.content for f in draft.solution_files + draft.project_files + draft.test_files),
                       *(s.content for s in draft.agent_steps)])
     return [name for name, rule in _RULES.items() if re.search(rule, text)]
