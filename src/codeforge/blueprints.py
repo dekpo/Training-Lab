@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import random
 
+from .exams import blueprint_faults, subjects
 from .schema import Blueprint
 from .stacks import STACKS
 
@@ -57,7 +58,9 @@ def plan(stacks: list[str], count: int, seed: int = 0,
         allowed = [s for s in STACKS[name].skills(SKILLS) if not skills or s in skills]
         if not allowed:
             raise ValueError(f"no requested skill applies to stack {name}")
-        per_stack[name] = (cycle(allowed), cycle(DOMAINS), cycle(difficulties))
+        # A bench stack feeds the code range's training set: no exam subject there.
+        domains = [d for d in DOMAINS if not (STACKS[name].bench and subjects(d))]
+        per_stack[name] = (cycle(allowed), cycle(domains), cycle(difficulties))
 
     attempts = 0
     stack_cycle = cycle(stacks)
@@ -72,4 +75,6 @@ def plan(stacks: list[str], count: int, seed: int = 0,
         stack = STACKS[name]
         out.append(Blueprint(stack=name, language=stack.language, technology=stack.technology,
                              skill=key[1], task_type=SKILLS[key[1]], domain=key[2], difficulty=key[3]))
+    if faults := [f for bp in out if STACKS[bp.stack].bench for f in blueprint_faults(bp)]:
+        raise ValueError("exam guard: " + "; ".join(dict.fromkeys(faults)))
     return out
