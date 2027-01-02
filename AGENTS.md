@@ -45,6 +45,8 @@ dataset, and `train-prepare` is not used for the code range.
 - **The six families** of the code range: `families.py` holds their texts, the shares of each round and the subjects, each with
   its side of the held-out line (never move one); `familychecks.py` what a draft must prove. A campaign with `round: a` and
   the two stacks drafts until the shares are accepted.
+- **The drafters** (`docs/LICENCES.md`): `configs/coder-pilot.yaml` and `configs/coder-round-a.yaml`. They name the engine of the Mac AI server
+  (`127.0.0.1:11435`), the only one that lists both weights: each use needs the owner's leave.
 - **State in the folder, outside git:** `data/`: `registry.db` (every attempt, and the permanent split of each family:
   never delete it), `logs/`, `datasets/`, `bench/`, `training/`.
 - **State outside the folder:** `~/.codeforge`, or `CODEFORGE_HOME` (sandbox VM, images, models, logs of the engine).
