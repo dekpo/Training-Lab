@@ -14,7 +14,8 @@ class ModelConfig(BaseModel):
     name: str
     temperature: float = Field(0.7, ge=0, le=2)
     num_ctx: int = 32768
-    num_predict: int = 16000
+    num_predict: int = 16000        # the reasoning counts in it
+    think: bool | str | None = None  # the reasoning level sent to the engine; None: the engine's own default
 
 
 class CampaignConfig(BaseModel):
@@ -31,6 +32,7 @@ class CampaignConfig(BaseModel):
     skills: list[str] = Field(default_factory=list)
     generators: list[ModelConfig] = Field(min_length=1)   # rotated across scenarios
     reviewer: ModelConfig | None = None                   # writes the independent tests
+    review_last: bool = False                             # ask the reviewer only for a draft that passed everything else
     embedding_model: str = ""
     max_attempts: int = Field(2, ge=1)                    # fresh generations per blueprint
     max_repairs: int = Field(3, ge=0)                     # targeted repairs from validation feedback

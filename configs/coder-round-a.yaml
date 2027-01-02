@@ -1,0 +1,16 @@
+# Round A of the code range: 120 accepted tasks (families.py holds the shares). The same command resumes it.
+name: coder-round-a
+round: a
+batch_size: 12
+workers: 3
+seed: 11
+stacks: [bench-python, bench-node]
+# The names the engine lists. Both weights: docs/LICENCES.md.
+generators:
+  - {name: "qwen4:35b-a3b", temperature: 0.7, num_ctx: 65536, num_predict: 24000, think: false}   # coder-xl
+reviewer: {name: "coder-large:27b", temperature: 0.2, num_ctx: 65536, num_predict: 24000, think: false}
+review_last: true
+embedding_model: nomic-embed-text
+max_attempts: 1
+max_repairs: 6
+ollama_url: http://127.0.0.1:11435   # the engine that lists the two weights

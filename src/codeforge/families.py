@@ -42,7 +42,8 @@ FAMILIES: dict[str, Family] = {
         asks="New routes or new rules on the routes, with the exact method, path, JSON fields and status code of each, and of each "
              "refusal. It also asks that the routes of today keep answering as they do (a guard).",
         checks="Each test starts the project's server on 127.0.0.1 with port 0 (the system picks a free one), sends real HTTP requests, "
-               "checks the status code and the JSON body, and closes the server even when it fails.",
+               "checks the status code and the JSON body, and closes the server even when it fails. In Python every test, hidden or of the project, "
+               "sends them with http.client.HTTPConnection: the security check refuses urllib.request.",
         reference="It changes the API's code, keeps the public names, adds tests to the project's own and completes the README's list of routes.",
         mission="Each new route or rule is one requirement; the refusals (unknown item, malformed body) are another.",
         single="One new route or one new rule, and the guard."),
@@ -55,7 +56,8 @@ FAMILIES: dict[str, Family] = {
         checks="(1) The right behaviour, on the user's example and on others. (2) That the project's own tests now notice the bug: this "
                "hidden test copies the project into a folder it makes beside its own file, writes there the faulty file as it was given, "
                "runs the project's own tests in that copy (sys.executable -m unittest, or process.execPath --test with the environment "
-               "variable NODE_TEST_CONTEXT taken away), expects them to fail, and removes the folder. (3) As a guard, what must not change.",
+               "variable NODE_TEST_CONTEXT taken away), expects them to fail, and removes the folder. The project is the working folder "
+               "(os.getcwd(), process.cwd()), not the parent of the test file: copy from there, and never copy a folder into itself. (3) As a guard, what must not change.",
         reference="It adds to the project's own tests one that fails on the code as given, and corrects the code. Nothing else changes.",
         mission="Three or four different bugs of the same project, each one a requirement, the tests that notice them another one, and the guard.",
         single="One requirement holds both the fix and the test that notices the bug; the other is the guard.",
@@ -69,7 +71,7 @@ FAMILIES: dict[str, Family] = {
         checks="The new name is there and works; no file of the project holds the old name (the test reads every file under the working folder, "
                "README included, and names the files where it is left); the look-alike is untouched; as a guard, a behaviour reached "
                "without the renamed name gives what it gave.",
-        reference="It writes the new name everywhere. A file that moves is in solution_files under its new path and in removed_files under its old one.",
+        reference="It writes the new name everywhere. `renames` holds the names (identifiers or words of the domain), never a path. A file that moves is in solution_files under its new path and in removed_files under its old one.",
         mission="The code, the README, the moved file, the output or stored field that carries the name: each is a requirement, with the guard.",
         single="One requirement for the new name everywhere and the old one gone, and the guard.",
         fields=("renames", "removed_files")),
@@ -77,7 +79,7 @@ FAMILIES: dict[str, Family] = {
         title="editing a file that changed since it was read",
         given="A project with a file kept partly by hand and partly by a script of the project (a table in a .py or .js module, for "
               "instance), and that script. Run without any argument, the script rewrites the file: it sorts, numbers, aligns, computes a "
-              "column. It writes UTF-8 with \\n line ends, creates no file, asks nothing, and gives the same file on every computer and day.",
+              "column. That file is in project_files as it is before the script runs: the script never makes a new one. It writes UTF-8 with \\n line ends, creates no file, asks nothing, and gives the same file on every computer and day.",
         asks="Three things, in this order: a first change by hand in that file; then to run the command, written exactly; then a second change "
              "in the same file that can only be made from what the script wrote (the entry that got number 3, the line it marked).",
         checks="The finished file: the first change, what the script computed from it, and the second change on the right entry.",
@@ -139,6 +141,11 @@ ROUNDS: dict[str, Round] = {
         "test-command":   (7, 1, 10, 2),
         "stop-when-done": (0, 0, 17, 3),
     })),
+    # Lot TL3: two drafts a family, each tried once. Its tasks stay in their own folder and never count in round A.
+    "pilot": Round(_shares({
+        **dict.fromkeys(("web-api", "bug-test-first", "rename", "changed-file", "test-command"), (1, 0, 1, 0)),
+        "stop-when-done": (0, 0, 2, 0),
+    }), waves=1),
 }
 
 # --- The subjects: each has one side of the held-out line, for every round --------------------------------

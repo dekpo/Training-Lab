@@ -1,8 +1,10 @@
 """Verification gates. A sample is VALIDATED only if every required gate ran and passed."""
 from __future__ import annotations
 
+import ast
 import posixpath
 import re
+from collections.abc import Callable
 
 from . import contract, familychecks
 from .mutate import mutants
@@ -82,6 +84,32 @@ def normalise(sc) -> None:
     sc.test_files = [f for f in sc.test_files if allowed(f)]
 
 
+def _without_docstrings(text: str) -> str:
+    """A test file without the docstrings of its test methods, which hide their result from the bench. Nothing else moves."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return text
+    lines = text.splitlines(keepends=True)
+    methods = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and n.name.startswith("test") and len(n.body) > 1 and ast.get_docstring(n) is not None]
+    for n in sorted(methods, key=lambda n: -n.lineno):
+        said, following = n.body[0], n.body[1]
+        if said.lineno > n.lineno and following.lineno > (said.end_lineno or 0):  # alone on its lines
+            del lines[said.lineno - 1:said.end_lineno]
+    return "".join(lines)
+
+
+def tidy_family(sc: Scenario) -> None:
+    """Two slips that say nothing of the task: a docstring in a hidden test, a moved file listed among the renamed names."""
+    if sc.blueprint.language == "python":
+        for f in sc.test_files:
+            if f.path.endswith(".py"):
+                f.content = _without_docstrings(f.content)
+    if names := [r for r in sc.renames if "/" not in r.old and "/" not in r.new]:
+        sc.renames = names
+
+
 class Validator:
     def __init__(self, sandbox: DockerSandbox | None = None):
         self.sandbox = sandbox or DockerSandbox()
@@ -89,6 +117,8 @@ class Validator:
     def tidy(self, sc: Scenario) -> None:
         """Mechanical cleanup applied before any gate: stray files, unused Python imports."""
         normalise(sc)
+        if sc.blueprint.code_family:
+            tidy_family(sc)
         stack = STACKS[sc.blueprint.stack]
         if (stack.language != "python" and not familychecks.is_played(sc)) or not self.sandbox.available(stack.image):
             return
@@ -110,7 +140,8 @@ class Validator:
                 for f in python:
                     f.content = box.read(f.path) or f.content
 
-    def validate(self, sc: Scenario, independent_tests: list[SourceFile] | None = None) -> Validation:
+    def validate(self, sc: Scenario, independent_tests: list[SourceFile] | Callable[[], list[SourceFile] | None] | None = None) -> Validation:
+        """`independent_tests`: the other model's tests, or the call that has them written, made only when nothing else failed."""
         stack = STACKS[sc.blueprint.stack]
         report = Validation(validator_version=VALIDATOR_VERSION)
 
@@ -146,7 +177,7 @@ class Validator:
             return finish()
         try:
             report.runner_image = self.sandbox.image_id(stack.image)
-            self._execute(sc, stack, independent_tests, add, faults)
+            self._execute(sc, stack, independent_tests, add, faults, report)
         except SandboxUnavailable as exc:
             add("execution", None, str(exc))
         if stack.bench:  # every fault at once, whatever stopped the run: one repair can answer them all
@@ -155,7 +186,7 @@ class Validator:
                 "\n".join(faults) or "the hidden tests were not compared with the requirements")
         return finish()
 
-    def _execute(self, sc, stack, independent_tests, add, faults) -> None:
+    def _execute(self, sc, stack, independent_tests, add, faults, report) -> None:
         project, solution, tests = map(files_dict, (sc.project_files, sc.solution_files, sc.test_files))
         solved = contract.finished(sc)
         played = None
@@ -175,8 +206,10 @@ class Validator:
             for name, command in stack.checks:
                 result = box.run(command, sol=source, everything=checkable)
                 ok &= add(name, result.exit_code == 0, result.output)
-            if not ok:
-                return
+                if name == "syntax" and not ok:
+                    break
+            if not ok and not (sc.blueprint.code_family and not any(c.name == "syntax" and c.outcome == "fail" for c in report.checks)):
+                return  # a family's tests are run all the same: one repair then answers every fault
             runs = [box.test(), box.test()]
         good = all(r.green and r.tests >= MIN_TESTS and not r.skipped for r in runs)
         if runs[0].green != runs[1].green:
@@ -242,10 +275,17 @@ class Validator:
         if sc.blueprint.task_type == "agentic":
             self._replay(sc, stack, add)
 
+        if callable(independent_tests):
+            if faults or any(c.outcome == "fail" for c in report.checks):
+                add("independent_tests", None, "not asked for: another check failed")
+                return
+            independent_tests = independent_tests()
         if not independent_tests:
             add("independent_tests", None, "no independent test writer available")
             return
         other = files_dict(independent_tests)
+        if stack.bench == "unittest":  # a docstring would hide each result: tests that all pass would count as none run
+            other = {p: _without_docstrings(c) for p, c in other.items()}
         pattern = re.compile(stack.test_pattern)
         if any(not pattern.search(p) or name_refused(p, stack) or _CHEATS.search(c) for p, c in other.items()):
             add("independent_tests", None, "reviewer returned unusable test files")
