@@ -41,6 +41,28 @@ _FAMILY_SYSTEM = (
 )
 
 
+# What refused most of the first pilot's drafts (docs/records/TL3.md).
+_CHECKED = {
+    "python": """- ruff, mypy and bandit read the finished work: annotate every container made empty or of mixed values (`ROWS: list[dict[str, Any]] = [...]`)
+  and every `X | None`, leave no unused import, and give a package's __init__.py that re-exports names an `__all__`;
+- no test method has a docstring;""",
+    "javascript": """- eslint reads the finished work: no child_process outside the tests, no eval, no unreachable code;
+- a project's package.json has no dependency;"""}
+
+
+def _last_look(bp: Blueprint) -> str:
+    return f"""Before you answer, read it all again as the program that checks it does:
+{_CHECKED[bp.language]}
+- each name in `requirements[].tests` is the exact name of one hidden test, and each hidden test is there once: none is left out;
+- a test of a guard passes on the project as given: it uses nothing that the work adds or renames;
+- every other requirement has a test that fails on the project as given because the work is missing;
+- each hidden test passes on the finished work: follow the code line by line with the test's own values;
+- the limits are tested: a value just under, at and just over each limit, each default value, each refusal, and this for every
+  function of the files that the work changes, not only for the one that changes;
+- the project's own test files, as given, still pass unchanged on the finished work: none of them checks what the work changes. New tests
+  of the project go in a new file."""
+
+
 def _family_generation(bp: Blueprint) -> list[dict]:
     """A task of the code range, in the terms of the extension's bench."""
     stack, family = STACKS[bp.stack], FAMILIES[bp.code_family]
@@ -75,7 +97,9 @@ The project and the finished work hold at most 40 000 characters together, and t
 {written} It changes at least one code file.
 description, interface and functional_requirements say for a reviewer what the request says, more formally.
 Do not use lint suppression comments. Write everything in English.
-Never write about one of these subjects, nor use them in a name: {", ".join(SUBJECT_NAMES)}."""
+Never write about one of these subjects, nor use them in a name: {", ".join(SUBJECT_NAMES)}.
+
+{_last_look(bp)}"""
     return [{"role": "system", "content": _FAMILY_SYSTEM}, {"role": "user", "content": user}]
 
 
@@ -145,15 +169,53 @@ def _without(schema: dict, names: set[str]) -> dict:
     return schema
 
 
+# The engine writes the fields in the schema's order: what is thought out comes before what depends on it. `plan` and `worked_values`
+# are the model's own notes, read by nobody: without them it writes a test's expected value before it has computed it.
+_NOTES = {
+    "plan": "The project's files, what is asked, what each requirement's tests call and what makes them fail on the project as given",
+    "worked_values": "For each hidden test: the call, the computation on the finished work line by line, the value it gives",
+}
+_ORDER = ("title", "plan", "request", "project_files", "command", "renames", "first_edits", "last_edits", "solution_files", "removed_files",
+          "worked_values", "test_files", "requirements")
+# Said again by the request in a family's task: a repair that may return them returns them in place of the files.
+_RETOLD = {"description", "interface", "functional_requirements"}
+
+
+def _with_notes(schema: dict, names: tuple[str, ...]) -> dict:
+    fields = schema["properties"] | {name: {"type": "string", "description": _NOTES[name]} for name in names}
+    ranked = [name for name in _ORDER if name in fields] + [name for name in fields if name not in _ORDER]
+    schema["properties"] = {name: fields[name] for name in ranked}
+    return schema
+
+
 def patch_schema(bp: Blueprint) -> dict:
-    return _without(Patch.model_json_schema(), _unused(bp))
+    schema = _without(Patch.model_json_schema(), _unused(bp) | (_RETOLD if bp.code_family else set()))
+    if bp.code_family:  # a file list left out of the answer is a correction that is told and not made
+        fields = _with_notes(schema, ("worked_values",))["properties"]
+        schema["properties"] = {"diagnosis": fields.pop("diagnosis"), **fields}
+        schema["required"] = [name for name in schema["properties"] if name not in ("request", "removed_files")]
+    return schema
 
 
 def read_draft(bp: Blueprint, answer: dict) -> Draft:
     """A played family's answer has no solution_files: the validator makes them, and until then nothing is changed."""
     if bp.code_family and FAMILIES[bp.code_family].played:
         answer = {**answer, "solution_files": answer.get("project_files")}
-    return Draft.model_validate(answer)
+    return Draft.model_validate(_retold(answer) if bp.code_family else answer)
+
+
+def _retold(answer: dict) -> dict:
+    """A family's task is its request, its files and its requirements. The fields that say them again, which the bench never gets, are
+    taken from the request and the labels when the model leaves them short: no draft is lost for them."""
+    request, labels = str(answer.get("request") or ""), [r.get("label", "") for r in answer.get("requirements") or [] if isinstance(r, dict)]
+    answer = dict(answer)
+    for name, least in (("context", 60), ("description", 100), ("interface", 10), ("solution_explanation", 40)):
+        if isinstance(answer.get(name), str) and len(answer[name]) < least <= len(request):
+            answer[name] = request
+    for name, least in (("functional_requirements", 2), ("constraints", 1), ("edge_cases", 2), ("evaluation_criteria", 2), ("common_mistakes", 2)):
+        if isinstance(answer.get(name), list) and len(answer[name]) < least and request:
+            answer[name] = [*answer[name], *labels, request, request][:max(least, len(labels))]
+    return answer
 
 
 def repair(bp: Blueprint, draft: Draft, problem: str) -> list[dict]:
@@ -161,9 +223,10 @@ def repair(bp: Blueprint, draft: Draft, problem: str) -> list[dict]:
     contract = ("" if not STACKS[bp.stack].bench else " If bench_contract failed, each line of it is one fault: return the corrected request or "
                 "the whole corrected list of requirements when the fault is there.")
     if bp.code_family:
-        contract += (" A survivor named `left as given` is a work half done that your tests accept: test what it leaves. The independent "
-                     "tester read the request, the labels of the requirements and the project as given, nothing else: if its tests fail and "
-                     "your code is right, the request is not precise enough.")
+        contract += (" An empty list or text means: as it was. A file named in `diagnosis` is returned whole, in the same answer; when you "
+                     "add, rename or remove a hidden test, return `requirements` too. A survivor named `left as given` is a work half done "
+                     "that your tests accept: test what it leaves. The independent tester read the request, the labels of the requirements and "
+                     "the project as given, nothing else: if its tests fail and your code is right, the request is not precise enough.")
         if FAMILIES[bp.code_family].played:
             contract += (" There is no solution_files here: correct project_files, or return the whole corrected first_edits, command or "
                          "last_edits.")
@@ -240,6 +303,13 @@ def draft_schema(bp: Blueprint) -> dict:
     required = set(schema.get("required", [])) | {"test_files", "project_files"} | _BENCH_FIELDS
     if bp.code_family:  # a rename may move no file
         required |= _FAMILY_FIELDS - {"removed_files"}
+        for name in required & set(schema["properties"]):  # an empty list costs a repair: the engine's grammar forbids it
+            if schema["properties"][name].get("type") == "array":
+                schema["properties"][name].setdefault("minItems", 1)
+        least, most = (4, 6) if bp.kind == MISSION else (1, 2)
+        schema["properties"]["requirements"] |= {"minItems": least, "maxItems": most}
+        required |= set(_NOTES)
+        _with_notes(schema, tuple(_NOTES))
     schema["properties"].pop("agent_steps")  # built by the factory from real execution
     schema["required"] = sorted(required & set(schema["properties"]))
     return schema

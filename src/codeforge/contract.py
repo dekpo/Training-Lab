@@ -188,7 +188,8 @@ def run_faults(sc: Scenario, given: RunResult, solved: RunResult) -> list[str]:
     for i, r in enumerate(sc.requirements, 1):
         for t in r.tests:
             if t not in after:
-                faults.append(f"R{i} names the test {t!r}, which did not run; the tests that ran: {sorted(after)}")
+                faults.append(f"R{i} names the test {t!r}, which did not run"
+                              + ("" if any("the tests that ran" in f for f in faults) else f"; the tests that ran: {sorted(after)}"))
             elif not after[t]:
                 faults.append(f"R{i}: the test {t!r} does not pass on the solution")
         failing = [t for t in r.tests if not before.get(t)]

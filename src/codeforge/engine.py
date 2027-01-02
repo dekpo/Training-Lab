@@ -131,7 +131,10 @@ class Engine:
         return status
 
     def _ask(self, model: ModelConfig, messages: list[dict], schema: dict, seed: int) -> str:
-        return self.provider.chat(model, messages, schema, seed)
+        try:
+            return self.provider.chat(model, messages, schema, seed)
+        finally:
+            self.log("asked", model=model.name, **getattr(self.provider, "usage", {}))
 
     def _attempt(self, slot: int, bp: Blueprint, model: ModelConfig, seed: int) -> str:
         """One fresh draft, then targeted repairs driven by what verification reported."""
@@ -139,6 +142,7 @@ class Engine:
         draft = prompts.read_draft(bp, extract_json(answer))
         fixer = model.model_copy(update={"temperature": min(model.temperature, self.cfg.repair_temperature)})
         sc = best = None
+        unchanged = False
         for round_ in range(self.cfg.max_repairs + 1):
             previous, sc = sc, self._scenario(draft, bp, model, seed, round_)
             if previous:
@@ -153,7 +157,8 @@ class Engine:
                 self.registry.add(sc, self.cfg.name, slot, sig)
                 self.log("duplicate", slot=slot, id=sc.id, of=twin)
                 return Status.DUPLICATE.value
-            sc.validation = self.validator.validate(sc, self._independent_tests(sc, seed))
+            ask = lambda: self._independent_tests(sc, seed)
+            sc.validation = self.validator.validate(sc, ask if self.cfg.review_last else ask())
             sc.quality_score = score(sc)
             split = self.registry.add(sc, self.cfg.name, slot, sig)
             failures = [c for c in sc.validation.checks if c.outcome != "pass"]
@@ -165,11 +170,16 @@ class Engine:
             if not any(c.outcome == "fail" for c in failures) or round_ == self.cfg.max_repairs:
                 break
             problem = "\n".join(f"{c.name}: {c.detail}" for c in failures if c.outcome == "fail")
+            if unchanged:
+                problem = "Your last correction changed no file and no field. Return the corrected files themselves.\n" + problem
             try:
                 current = Draft.model_validate(sc.model_dump(include=set(Draft.model_fields)))
                 reply = self._ask(fixer, prompts.repair(bp, current, problem), prompts.patch_schema(bp),
                                   seed + round_ + 1)
                 draft = prompts.apply_patch(current, prompts.Patch.model_validate(extract_json(reply)))
+                unchanged = draft == current
+                if unchanged:
+                    self.log("repair_empty", slot=slot, id=sc.id, round=round_)
             except (ProviderError, ValidationError) as exc:
                 self.log("repair_failed", slot=slot, id=sc.id, round=round_, error=str(exc)[:800])
                 break
